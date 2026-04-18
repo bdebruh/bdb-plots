@@ -1,0 +1,9 @@
+_local_r_libs/
+r_libs/
+demo_outputs/
+*.Rproj
+*.Rhistory
+*.RData
+*.Ruserdata
+*.png
+Rplots.pdf

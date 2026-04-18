@@ -1,0 +1,19 @@
+Package: bdbplots
+Type: Package
+Title: Consistent Plot Styling for Synth Control and Program Charts
+Version: 0.1.0
+Authors@R: 
+    person("Brandon", "DeBruhl", email = "unknown@example.com", role = c("aut", "cre"))
+Description: Provides a consistent plotting interface and visual style kit
+    for time trends, grouped bars, and related charts used in synth control
+    and evaluation workflows.
+License: MIT + file LICENSE
+Encoding: UTF-8
+LazyData: true
+Imports:
+    ggplot2,
+    grid,
+    rlang
+Suggests:
+    GGally,
+    patchwork
