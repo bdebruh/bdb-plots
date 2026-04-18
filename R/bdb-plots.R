@@ -63,6 +63,137 @@
   col_name
 }
 
+.bdb_is_discrete <- function(x) {
+  is.factor(x) || is.character(x) || is.logical(x)
+}
+
+`%||%` <- function(x, y) {
+  if (is.null(x)) y else x
+}
+
+.bdb_pick_col <- function(data, candidates = NULL, predicate = NULL, exclude = character()) {
+  cols <- setdiff(names(data), exclude)
+
+  if (!is.null(candidates)) {
+    lowered <- tolower(cols)
+    candidate_match <- match(tolower(candidates), lowered, nomatch = 0L)
+    if (any(candidate_match > 0L)) {
+      return(cols[candidate_match[candidate_match > 0L][1]])
+    }
+  }
+
+  if (is.null(predicate)) {
+    return(NULL)
+  }
+
+  matches <- cols[vapply(data[cols], predicate, logical(1))]
+  if (length(matches) == 0) {
+    return(NULL)
+  }
+
+  matches[[1]]
+}
+
+.bdb_guess_mapping <- function(data, type, x_col = NULL, y_col = NULL, group_col = NULL, fill_col = NULL, ymin_col = NULL, ymax_col = NULL) {
+  numeric_cols <- names(data)[vapply(data, is.numeric, logical(1))]
+  discrete_cols <- names(data)[vapply(data, .bdb_is_discrete, logical(1))]
+  used <- function(...) unique(Filter(Negate(is.null), c(...)))
+
+  if (type %in% c("bar", "col", "grouped", "stacked")) {
+    x_col <- x_col %||% .bdb_pick_col(data, c("category", "label", "item", "name", "stage", "milestone", "cohort", "group", "segment"), .bdb_is_discrete, used(y_col, group_col))
+    y_col <- y_col %||% .bdb_pick_col(data, c("value", "total", "amount", "estimate", "est", "score", "outcome", "metric", "count", "volume"), is.numeric, used(x_col, group_col))
+    if (type %in% c("grouped", "stacked")) {
+      group_col <- group_col %||% .bdb_pick_col(data, c("group", "grp", "series", "segment", "phase", "type"), .bdb_is_discrete, used(x_col, y_col))
+      if (is.null(group_col) && length(discrete_cols) >= 2) {
+        group_col <- setdiff(discrete_cols, x_col)[1]
+      }
+    }
+  }
+
+  if (type == "hist") {
+    x_col <- x_col %||% .bdb_pick_col(data, c("value", "estimate", "score", "amount", "outcome", "metric"), is.numeric)
+    if (is.null(x_col) && length(numeric_cols) > 0) {
+      x_col <- numeric_cols[1]
+    }
+    group_col <- group_col %||% .bdb_pick_col(data, c("group", "grp", "series", "segment", "phase", "type"), .bdb_is_discrete, used(x_col))
+  }
+
+  if (type %in% c("line", "multiline", "area")) {
+    x_col <- x_col %||% .bdb_pick_col(data, c("time", "year", "date", "period", "month", "quarter", "wave"), function(z) is.numeric(z) || inherits(z, "Date"), used(y_col, group_col))
+    y_col <- y_col %||% .bdb_pick_col(data, c("value", "outcome", "estimate", "est", "score", "amount", "metric", "volume"), is.numeric, used(x_col, group_col))
+    if (is.null(x_col) && length(numeric_cols) >= 2) {
+      x_col <- numeric_cols[1]
+    }
+    if (is.null(y_col) && length(setdiff(numeric_cols, x_col)) >= 1) {
+      y_col <- setdiff(numeric_cols, x_col)[1]
+    }
+    ymin_col <- ymin_col %||% .bdb_pick_col(data, c("lower", "lo", "lcl", "ymin", "min"), is.numeric, used(x_col, y_col, group_col, ymax_col))
+    ymax_col <- ymax_col %||% .bdb_pick_col(data, c("upper", "hi", "ucl", "ymax", "max"), is.numeric, used(x_col, y_col, group_col, ymin_col))
+    if (type == "multiline") {
+      group_col <- group_col %||% .bdb_pick_col(data, c("group", "grp", "series", "segment", "phase", "type"), .bdb_is_discrete, used(x_col, y_col))
+      if (is.null(group_col) && length(discrete_cols) > 0) {
+        group_col <- discrete_cols[1]
+      }
+    }
+  }
+
+  if (type %in% c("scatter", "scatter-reg")) {
+    if (is.null(x_col) && length(numeric_cols) >= 1) {
+      x_col <- .bdb_pick_col(data, c("x", "readiness", "investment", "predictor"), is.numeric, used(y_col, group_col)) %||% numeric_cols[1]
+    }
+    if (is.null(y_col) && length(setdiff(numeric_cols, x_col)) >= 1) {
+      y_col <- .bdb_pick_col(data, c("y", "outcome", "performance", "response"), is.numeric, used(x_col, group_col)) %||% setdiff(numeric_cols, x_col)[1]
+    }
+    group_col <- group_col %||% .bdb_pick_col(data, c("group", "grp", "series", "segment", "phase", "type"), .bdb_is_discrete, used(x_col, y_col))
+  }
+
+  if (type %in% c("col-dot", "bar-dot")) {
+    x_col <- x_col %||% .bdb_pick_col(data, c("category", "label", "item", "name", "time", "year", "period", "wave"), function(z) .bdb_is_discrete(z) || is.numeric(z), used(y_col, group_col))
+    y_col <- y_col %||% .bdb_pick_col(data, c("estimate", "est", "value", "score", "amount", "outcome"), is.numeric, used(x_col, group_col))
+    ymin_col <- ymin_col %||% .bdb_pick_col(data, c("lower", "lo", "lcl", "ymin", "min"), is.numeric, used(x_col, y_col, group_col, ymax_col))
+    ymax_col <- ymax_col %||% .bdb_pick_col(data, c("upper", "hi", "ucl", "ymax", "max"), is.numeric, used(x_col, y_col, group_col, ymin_col))
+    group_col <- group_col %||% .bdb_pick_col(data, c("group", "grp", "series", "segment", "phase", "type"), .bdb_is_discrete, used(x_col, y_col, ymin_col, ymax_col))
+  }
+
+  if (type == "heatmap") {
+    x_col <- x_col %||% .bdb_pick_col(data, c("x", "period", "time", "year", "column"), .bdb_is_discrete, used(y_col, fill_col))
+    y_col <- y_col %||% .bdb_pick_col(data, c("y", "unit", "row", "group", "category"), .bdb_is_discrete, used(x_col, fill_col))
+    if (is.null(x_col) && length(discrete_cols) >= 1) {
+      x_col <- discrete_cols[1]
+    }
+    if (is.null(y_col) && length(setdiff(discrete_cols, x_col)) >= 1) {
+      y_col <- setdiff(discrete_cols, x_col)[1]
+    }
+    fill_col <- fill_col %||% .bdb_pick_col(data, c("fill", "score", "value", "corr", "estimate"), is.numeric, used(x_col, y_col))
+    if (is.null(fill_col) && length(numeric_cols) >= 1) {
+      fill_col <- setdiff(numeric_cols, c(x_col, y_col))[1]
+    }
+  }
+
+  if (type == "box-whiskers") {
+    y_col <- y_col %||% .bdb_pick_col(data, c("value", "outcome", "score", "estimate", "amount"), is.numeric, used(x_col, group_col))
+    x_col <- x_col %||% .bdb_pick_col(data, c("category", "group", "grp", "cohort", "segment", "phase", "type"), .bdb_is_discrete, used(y_col, group_col))
+    group_col <- group_col %||% .bdb_pick_col(data, c("group", "grp", "cohort", "segment", "phase", "type"), .bdb_is_discrete, used(x_col, y_col))
+  }
+
+  list(
+    x = x_col,
+    y = y_col,
+    group = group_col,
+    fill = fill_col,
+    ymin = ymin_col,
+    ymax = ymax_col
+  )
+}
+
+.bdb_label_values <- function(x) {
+  if (is.numeric(x)) {
+    ifelse(abs(x) >= 100 | abs(x - round(x)) < 1e-08, format(round(x, 0), trim = TRUE, scientific = FALSE), format(round(x, 1), trim = TRUE, scientific = FALSE))
+  } else {
+    as.character(x)
+  }
+}
+
 .bdb_default_title <- function(type) {
   switch(
     type,
@@ -227,7 +358,7 @@
     )
 }
 
-.bdb_build_bar <- function(data, x, y, group = NULL, title, subtitle, x_label, y_label, position = "dodge") {
+.bdb_build_bar <- function(data, x, y, group = NULL, title, subtitle, x_label, y_label, position = "dodge", labels = NULL) {
   if (is.null(x) || is.null(y)) {
     stop("Bar charts require x and y columns.", call. = FALSE)
   }
@@ -249,9 +380,25 @@
     y_max <- max(y_values, na.rm = TRUE)
   }
 
+  if (is.null(labels)) {
+    labels <- is.null(group)
+  }
+
   if (is.null(group)) {
     plot <- ggplot2::ggplot(data, ggplot2::aes(x = !!x_sym, y = !!y_sym)) +
       ggplot2::geom_col(width = 0.56, fill = .bdb_palette$fill_primary, alpha = 0.92)
+
+    if (isTRUE(labels)) {
+      data$.bdb_label <- .bdb_label_values(data[[y]])
+      plot <- plot +
+        ggplot2::geom_text(
+          data = data,
+          ggplot2::aes(label = .data$.bdb_label),
+          vjust = ifelse(data[[y]] >= 0, -0.35, 1.15),
+          size = 3.6,
+          color = .bdb_palette$ink
+        )
+    }
   } else {
     groups <- unique(as.character(data[[group]]))
     group_sym <- rlang::sym(group)
@@ -262,9 +409,34 @@
         alpha = 0.92
       ) +
       ggplot2::scale_fill_manual(values = .bdb_series_scale(length(groups)))
+
+    if (isTRUE(labels)) {
+      data$.bdb_label <- .bdb_label_values(data[[y]])
+      if (position == "stack") {
+        plot <- plot +
+          ggplot2::geom_text(
+            data = data,
+            ggplot2::aes(label = .data$.bdb_label),
+            position = ggplot2::position_stack(vjust = 0.5),
+            size = 3.2,
+            color = "white"
+          )
+      } else {
+        plot <- plot +
+          ggplot2::geom_text(
+            data = data,
+            ggplot2::aes(label = .data$.bdb_label, group = !!group_sym),
+            position = ggplot2::position_dodge(width = 0.66),
+            vjust = -0.35,
+            size = 3.1,
+            color = .bdb_palette$ink
+          )
+      }
+    }
   }
 
-  .bdb_apply_bar_layout(plot, title, subtitle, x_label, y_label, ymin = y_min, ymax = y_max * 1.03)
+  label_headroom <- if (isTRUE(labels) && all(y_values >= 0, na.rm = TRUE)) 1.10 else 1.03
+  .bdb_apply_bar_layout(plot, title, subtitle, x_label, y_label, ymin = y_min, ymax = y_max * label_headroom)
 }
 
 .bdb_build_line <- function(
@@ -428,7 +600,7 @@
   .bdb_apply_distribution_layout(plot, title, subtitle, x_label, y_label)
 }
 
-.bdb_build_col_dot <- function(data, x, y, ymin, ymax, group = NULL, title, subtitle, x_label, y_label) {
+.bdb_build_col_dot <- function(data, x, y, ymin, ymax, group = NULL, title, subtitle, x_label, y_label, labels = NULL) {
   if (is.null(x) || is.null(y) || is.null(ymin) || is.null(ymax)) {
     stop("Col-dot charts require x, y, ymin, and ymax columns.", call. = FALSE)
   }
@@ -439,6 +611,10 @@
   y_sym <- rlang::sym(y)
   ymin_sym <- rlang::sym(ymin)
   ymax_sym <- rlang::sym(ymax)
+
+  if (is.null(labels)) {
+    labels <- TRUE
+  }
 
   if (is.null(group)) {
     plot <- ggplot2::ggplot(data, ggplot2::aes(x = !!x_sym, y = !!y_sym)) +
@@ -451,6 +627,18 @@
         size = 2.8,
         color = .bdb_palette$primary
       )
+
+    if (isTRUE(labels)) {
+      data$.bdb_label <- .bdb_label_values(data[[y]])
+      plot <- plot +
+        ggplot2::geom_text(
+          data = data,
+          ggplot2::aes(label = .data$.bdb_label),
+          vjust = -0.55,
+          size = 3.4,
+          color = .bdb_palette$ink
+        )
+    }
   } else {
     group_sym <- rlang::sym(group)
     groups <- unique(as.character(data[[group]]))
@@ -467,12 +655,25 @@
         position = dodge
       ) +
       ggplot2::scale_color_manual(values = .bdb_series_scale(length(groups)))
+
+    if (isTRUE(labels)) {
+      data$.bdb_label <- .bdb_label_values(data[[y]])
+      plot <- plot +
+        ggplot2::geom_text(
+          data = data,
+          ggplot2::aes(label = .data$.bdb_label, group = !!group_sym),
+          position = dodge,
+          vjust = -0.55,
+          size = 3.1,
+          color = .bdb_palette$ink
+        )
+    }
   }
 
   .bdb_apply_distribution_layout(plot, title, subtitle, x_label, y_label)
 }
 
-.bdb_build_bar_dot <- function(data, x, y, ymin, ymax, group = NULL, title, subtitle, x_label, y_label) {
+.bdb_build_bar_dot <- function(data, x, y, ymin, ymax, group = NULL, title, subtitle, x_label, y_label, labels = NULL) {
   if (is.null(x) || is.null(y) || is.null(ymin) || is.null(ymax)) {
     stop("Bar-dot charts require x, y, ymin, and ymax columns.", call. = FALSE)
   }
@@ -484,6 +685,10 @@
   y_sym <- rlang::sym(y)
   ymin_sym <- rlang::sym(ymin)
   ymax_sym <- rlang::sym(ymax)
+
+  if (is.null(labels)) {
+    labels <- TRUE
+  }
 
   if (is.null(group)) {
     plot <- ggplot2::ggplot(data, ggplot2::aes(x = !!x_sym, y = !!y_sym)) +
@@ -497,6 +702,18 @@
         color = .bdb_palette$primary
       ) +
       ggplot2::coord_flip()
+
+    if (isTRUE(labels)) {
+      data$.bdb_label <- .bdb_label_values(data[[y]])
+      plot <- plot +
+        ggplot2::geom_text(
+          data = data,
+          ggplot2::aes(label = .data$.bdb_label),
+          hjust = -0.3,
+          size = 3.3,
+          color = .bdb_palette$ink
+        )
+    }
   } else {
     group_sym <- rlang::sym(group)
     groups <- unique(as.character(data[[group]]))
@@ -514,6 +731,19 @@
       ) +
       ggplot2::scale_color_manual(values = .bdb_series_scale(length(groups))) +
       ggplot2::coord_flip()
+
+    if (isTRUE(labels)) {
+      data$.bdb_label <- .bdb_label_values(data[[y]])
+      plot <- plot +
+        ggplot2::geom_text(
+          data = data,
+          ggplot2::aes(label = .data$.bdb_label, group = !!group_sym),
+          position = dodge,
+          hjust = -0.3,
+          size = 3.0,
+          color = .bdb_palette$ink
+        )
+    }
   }
 
   .bdb_apply_distribution_layout(plot, title, subtitle, y_label, x_label)
@@ -715,6 +945,7 @@
 #' @param treat Logical; if TRUE, draw a treatment/reference line.
 #' @param position Bar chart position mode. Currently supports "dodge".
 #' @param bins Histogram bin count.
+#' @param labels Logical; if TRUE, add built-in value labels where supported.
 #'
 #' @return A ggplot object.
 #' @export
@@ -738,7 +969,8 @@ bdb_plot <- function(
   intervention_time = NULL,
   treat = FALSE,
   position = "dodge",
-  bins = 30
+  bins = 30,
+  labels = NULL
 ) {
   if (missing(data) || !is.data.frame(data)) {
     stop("data must be a data.frame.", call. = FALSE)
@@ -767,8 +999,30 @@ bdb_plot <- function(
   ymin_col <- if (!is.null(ymin_expr)) .bdb_resolve_col(data, ymin_expr, "ymin") else NULL
   ymax_col <- if (!is.null(ymax_expr)) .bdb_resolve_col(data, ymax_expr, "ymax") else NULL
 
+  inferred <- .bdb_guess_mapping(
+    data = data,
+    type = chart_type,
+    x_col = x_col,
+    y_col = y_col,
+    group_col = group_col,
+    fill_col = fill_col,
+    ymin_col = ymin_col,
+    ymax_col = ymax_col
+  )
+
+  x_col <- inferred$x
+  y_col <- inferred$y
+  group_col <- inferred$group
+  fill_col <- inferred$fill
+  ymin_col <- inferred$ymin
+  ymax_col <- inferred$ymax
+
   if (is.null(title)) {
     title <- .bdb_default_title(chart_type)
+  }
+
+  if (chart_type == "line" && !isTRUE(ci) && !is.null(ymin_col) && !is.null(ymax_col)) {
+    ci <- TRUE
   }
 
   if (is.null(x_label) && !is.null(x_col)) {
@@ -780,15 +1034,15 @@ bdb_plot <- function(
   }
 
   if (chart_type %in% c("bar", "col")) {
-    return(.bdb_build_bar(data, x_col, y_col, group_col, title, subtitle, x_label, y_label, position))
+    return(.bdb_build_bar(data, x_col, y_col, group_col, title, subtitle, x_label, y_label, position, labels = labels))
   }
 
   if (chart_type == "grouped") {
-    return(.bdb_build_bar(data, x_col, y_col, group_col, title, subtitle, x_label, y_label, position = "dodge"))
+    return(.bdb_build_bar(data, x_col, y_col, group_col, title, subtitle, x_label, y_label, position = "dodge", labels = labels))
   }
 
   if (chart_type == "stacked") {
-    return(.bdb_build_bar(data, x_col, y_col, group_col, title, subtitle, x_label, y_label, position = "stack"))
+    return(.bdb_build_bar(data, x_col, y_col, group_col, title, subtitle, x_label, y_label, position = "stack", labels = labels))
   }
 
   if (chart_type == "hist") {
@@ -796,11 +1050,11 @@ bdb_plot <- function(
   }
 
   if (chart_type == "col-dot") {
-    return(.bdb_build_col_dot(data, x_col, y_col, ymin_col, ymax_col, group_col, title, subtitle, x_label, y_label))
+    return(.bdb_build_col_dot(data, x_col, y_col, ymin_col, ymax_col, group_col, title, subtitle, x_label, y_label, labels = labels))
   }
 
   if (chart_type == "bar-dot") {
-    return(.bdb_build_bar_dot(data, x_col, y_col, ymin_col, ymax_col, group_col, title, subtitle, x_label, y_label))
+    return(.bdb_build_bar_dot(data, x_col, y_col, ymin_col, ymax_col, group_col, title, subtitle, x_label, y_label, labels = labels))
   }
 
   if (chart_type == "line") {
